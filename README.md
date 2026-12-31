@@ -2,7 +2,7 @@
 
 A daily procedural *ligne claire* city rendered live in WebGL2. Everyone visits the same city each day, and each visitor follows a different resident through their daily routine — full-bleed, atmospheric, and free of UI chrome.
 
-**Visit live:** https://sunbird-city.pages.dev/
+**Visit live:** https://bullpenlabs.github.io/sunbird-city/
 
 ## Features
 - **Shared daily city** — the city layout regenerates from the calendar date (`YYYY-MM-DD`), spanning 371–620 lots across varied landforms, waterways, causeways, tram lines, and six distinct districts.
