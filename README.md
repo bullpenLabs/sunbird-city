@@ -8,7 +8,7 @@ A daily procedural *ligne claire* city rendered live in WebGL2. Everyone visits 
 - **Shared daily city** — the city layout regenerates from the calendar date (`YYYY-MM-DD`), spanning 371–620 lots across varied landforms, waterways, causeways, tram lines, and six distinct districts.
 - **Unique daily resident per visitor** — your browser picks a different citizen, dog, bird, or courier to follow each day.
 - **Pure atmosphere** — full-bleed WebGL2 canvas with zero bottom UI or overlays.
-- **Direct camera controls** — drag or swipe to pan, scroll or pinch to zoom, use arrow keys to nudge, and double-click or press `Home` / `0` to re-center on your resident.
-- **Zero backend, zero trackers** — one self-contained HTML file (`~207 KB`).
+- **Direct camera controls** — locked to your daily resident; drag or swipe horizontally (or use Left/Right / `A`/`D`) to orbit a full 360° around them, scroll, pinch, or press `+`/`-` to zoom centered on them, and double-click or press `Home` / `0` to reset angle and zoom.
+- **Zero backend, zero trackers** — one self-contained HTML file (`~209 KB`).
 
 Built by [Bullpen Labs](https://github.com/bullpenLabs).

@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#8dd5e3"><link rel="icon" href="data:,"><title>Sunbird City</title>
 <style>*{box-sizing:border-box}html,body{margin:0;overflow:hidden;width:100%;height:100%;background:linear-gradient(#8dd5e3,#ecf6df);color:#172f49;font-family:system-ui,sans-serif}canvas{display:block;width:100%;height:100%;touch-action:none;outline:0}</style></head><body><canvas aria-label="Sunbird City, an isometric city in the sky"></canvas><script>(()=>{const modules=[function(module,exports,use){
 'use strict'
-use(1)(use(7),use(16),use(24))
+use(1)(use(8),use(17),use(25))
 },
 function(module,exports,use){
 'use strict'
@@ -34,7 +34,6 @@ document.title=debug?`${stats.fps}fps · ${stats.calls} calls · ${stats.triangl
 }
 addEventListener('keydown',e=>{if(e.key==='F2'){e.preventDefault();debug=!debug;show()}})
 let queued=false
-const arrows=new Set()
 function schedule(){
 if(!queued){queued=true;requestAnimationFrame(draw)}
 }
@@ -42,9 +41,6 @@ const choose=life.choose
 life.choose=i=>{choose(i);if(engine.reduced)schedule()}
 function input(e){
 if(e.type==='pointermove'&&!e.buttons&&e.pointerType!=='touch')return
-if(e.type==='blur'||e.type==='dblclick'||e.key==='Home'||e.key==='0')arrows.clear()
-if(e.type==='keyup')arrows.delete(e.key)
-if(e.type==='keydown'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key.startsWith('Arrow'))arrows.add(e.key)
 if(engine.reduced)schedule()
 }
 for(const event of ['resize','blur','keydown','keyup','dblclick','wheel','pointermove','pageshow']){
@@ -60,10 +56,10 @@ function draw(ms){
 queued=false
 const dt=last===undefined?0:Math.min(.12,(ms-last)/1000)
 last=ms;if(!engine.reduced)time+=dt
-life.update(dt,time)
+const orbiting=life.update(dt,time)
 engine.render(time)
 if(engine.reduced){
-if(arrows.size)schedule()
+if(orbiting)schedule()
 return
 }
 if(first===undefined){
@@ -94,7 +90,8 @@ return api
 function(module,exports,use){
 'use strict'
 const S=use(3)
-const {bake,instance,spray}=use(4)
+const {bake,instance,spray,project,reaches}=use(4)
+const {basis}=use(6)
 const {min,max,round,abs,sqrt}=Math
 module.exports=function renderer(canvas,seed){
 const g=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'high-performance'})
@@ -110,7 +107,8 @@ let pigment=2166136261
 for(const ch of String(seed))pigment=Math.imul(pigment^ch.charCodeAt(0),16777619)
 const warmth=(((pigment>>>0)%997)/498-1)
 stats.warmth=+warmth.toFixed(3)
-const camera={x:0,y:0,z:0,ppm:50},fixed=[],moving=[],jets=[]
+let view,angle
+const camera={x:0,y:0,z:0,ppm:50,yaw:Math.PI/4},fixed=[],moving=[],jets=[]
 function program(v,f){
 const p=g.createProgram()
 for(const [type,src] of [[g.VERTEX_SHADER,v],[g.FRAGMENT_SHADER,f]]){
@@ -128,7 +126,7 @@ if(!g.getProgramParameter(p,g.LINK_STATUS)){
 const messages=g.getAttachedShaders(p).map(s=>g.getShaderInfoLog(s))
 throw Error([g.getProgramInfoLog(p),...messages].join('\n'))
 }
-for(const key of names.split(' '))obj[key]=g.getUniformLocation(p,key)
+for(const key of (names+' R U V').split(' '))obj[key]=g.getUniformLocation(p,key)
 for(const shader of g.getAttachedShaders(p))g.detachShader(p,shader)
 }
 return obj
@@ -158,7 +156,7 @@ eyeOnly.length=both.length=0
 let n=0
 for(const o of moving){
 const eye=abs(o.x-film[0])<=.5/film[2]+o.rx&&abs(o.y-film[1])<=.5/film[3]+o.ry
-const casts=abs(o.sx-field[0])<=.5/field[2]+o.sw&&abs(o.sy-field[1])<=.5/field[3]+o.sh&&reaches(o,film)
+const casts=abs(o.sx-field[0])<=.5/field[2]+o.sw&&abs(o.sy-field[1])<=.5/field[3]+o.sh&&reaches(o,film,view)
 if(!eye&&!casts)continue
 if(eye)(casts?both:eyeOnly).push(o)
 else{parts.push(o);n+=o.mesh.len}
@@ -217,14 +215,19 @@ if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw Error(
 return {fb,w,h,colors,z,free(){for(const tex of colors)g.deleteTexture(tex);if(z)g.deleteTexture(z);g.deleteFramebuffer(fb)}}
 }
 function bindTarget(p,t,clear=true){
-g.useProgram(p.p);g.bindFramebuffer(g.FRAMEBUFFER,t?t.fb:null)
+g.useProgram(p.p)
+if(p.view!==view){
+g.uniform3fv(p.R,view.R);g.uniform3fv(p.U,view.U);g.uniform3fv(p.V,view.V)
+p.view=view
+}
+g.bindFramebuffer(g.FRAMEBUFFER,t?t.fb:null)
 g.viewport(0,0,t?t.w:canvas.width,t?t.h:canvas.height)
 if(clear){g.enable(g.DEPTH_TEST);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT)}else g.disable(g.DEPTH_TEST)
 }
 function sample(uniform,tex,n){
 g.activeTexture(g.TEXTURE0+n);g.bindTexture(g.TEXTURE_2D,tex);g.uniform1i(uniform,n)
 }
-const strips=use(6)(g)
+const strips=use(7)(g)
 function full(p,t,weight,film){
 g.bindVertexArray(null)
 sample(p.paintTex,t.colors[0],0);sample(p.normalTex,t.colors[1],1);sample(p.depthTex,t.z,2)
@@ -232,7 +235,7 @@ g.uniform1f(p.ppm,t.ppm);g.uniform1f(p.weight,weight)
 if(film){
 g.uniform1i(p.supersample,aa===2)
 g.uniform1f(p.tileHeight,1/Math.ceil(canvas.height/32))
-strips(film,moving,visibleJets,stats)
+strips(film,moving,visibleJets,stats,view)
 }else{
 g.drawArrays(g.TRIANGLES,0,3);stats.calls++;stats.triangles++
 }
@@ -259,14 +262,12 @@ return obj
 }
 const sprayMesh=mesh(spray)
 function fountain(x,y,z,r=.85,h=1.15){
-const item=instance(sprayMesh,x,y,z,0,r);item.mat[10]=h;item.ry+=1
+const item=instance(sprayMesh,x,y,z,0,r);item.mat[10]=h
+item.X=x;item.Y=y;item.Z=z+.625*h
+item.A=item.B=1.29*r;item.C=.77*h;item.top=item.Z+item.C
 jets.push(item)
 }
 let scratch=new Float32Array(1024)
-function reaches(o,film){
-const dx=film[0]-o.sx,dy=film[1]-o.sy,w=.5/film[2]+.25,h=.5/film[3]+.25
-return max(-7,(dx-w-o.sw)/1.00338,(dy-h-o.sh)/.72849)<=min(o.top,(dx+w+o.sw)/1.00338,(dy+h+o.sh)/.72849)
-}
 const details=new Map()
 function resolve(o){
 let m=details.get(o)
@@ -280,7 +281,7 @@ const groups=new Map(),[x,y,s,t]=shadow?lightFilm:film,w=.5/s,h=.5/t
 for(let i=0;i<objs.length;i++){
 const o=objs[i]
 if(shadow?(abs(o.sx-x)>w+o.sw||abs(o.sy-y)>h+o.sh):(abs(o.x-x)>w+o.rx||abs(o.y-y)>h+o.ry))continue
-if(shadow&&!reaches(o,film))continue
+if(shadow&&!reaches(o,film,view))continue
 const m=low?o.low:o.build?resolve(o):o.mesh
 if(!m||!m.len)continue
 let group=groups.get(m)
@@ -299,7 +300,22 @@ g.drawArraysInstanced(g.TRIANGLES,0,m.len,group.length)
 stats.calls++;stats.triangles+=group.length*m.len/3;stats.instances+=group.length
 }
 }
-let motionFilm
+let fullView,draft,motionFilm
+function cache(w,h,res,ox,oy){
+return {base:target(w,h),plate:target(w,h,1,false),sun:target(res,res,0),ox,oy}
+}
+function selectCache(fast){
+if(fast&&!draft){
+const k=min(1,sqrt((software?340000:1200000)/(canvas.width*canvas.height)))
+draft=cache(max(1,round(canvas.width*k)),max(1,round(canvas.height*k)),software?768:1280,1.02,1.02)
+}
+const next=fast?draft:fullView
+if(base!==next.base){
+base=next.base;plate=next.plate;staticSun=next.sun
+overX=next.ox;overY=next.oy
+cacheFilm=null;stats.orbitPreview=fast
+}
+}
 let cw=0,ch=0,ratio=1,cacheFilm,lightFilm,staticSun,dynamicSun,base,plate,actors,lastScale
 const quality=max(.5,min(2,Number(new URLSearchParams(location.search).get('quality'))||1))
 const info=g.getExtension('WEBGL_debug_renderer_info')
@@ -316,10 +332,12 @@ const w=canvas.width=max(1,round(cw*ratio)),h=canvas.height=max(1,round(ch*ratio
 aa=(quality>1||(!software&&quality>=1&&ratio<1.5))&&2*max(w,h)<=maxSide?2:1
 const ss=min(maxSide/max(w*overX,h*overY),max(1,min(2,sqrt((software?3200000:5500000)*quality/(w*h*1.96)))))
 const bw=round(w*overX*ss),bh=round(h*overY*ss)
-for(const buf of [staticSun,dynamicSun,base,plate,actors])if(buf)buf.free()
-staticSun=target(2048,2048,0)
+for(const buf of [dynamicSun,actors])if(buf)buf.free()
+for(const c of [draft,fullView])if(c){c.base.free();c.plate.free();c.sun.free()}
+draft=null
+fullView=cache(bw,bh,2048,overX,overY)
 dynamicSun=target(1024,1024,0)
-base=target(bw,bh);plate=target(bw,bh,1,false);actors=target(w*aa,h*aa)
+actors=target(w*aa,h*aa)
 stats.aa=aa
 stats.backend=software?'software':'WebGL 2'
 stats.placements=fixed.length;stats.fountains=jets.length
@@ -341,15 +359,23 @@ count?emit(eyeStart,eyeEnd-eyeStart):batch(objects,film,lightFilm,low,false)
 if(!staticPass&&!count&&visibleJets.length)batch(visibleJets,film,lightFilm,false,false)
 }
 function shadowFilm(px,py,film,margin,res,offset){
-const u=1/(1/film[2]+margin),v=1/(1/film[3]+margin*.73)
-const x=px-1.00338*offset,y=py-.72849*offset
+const {sx,sy}=view
+const u=1/(1/film[2]+margin*max(1,abs(sx)*.99663)),v=1/(1/film[3]+margin*max(.73,sy))
+const x=px-sx*offset,y=py-sy*offset
 return [round(x*res*u)/(res*u),round(y*res*v)/(res*v),u,v]
 }
 function render(t){
 if(!innerWidth||!innerHeight){moving.length=0;return}
 if(!cw)for(const p of [staticVS,staticGeo,ink,mix,streamSun,streamGeo])p.initialize()
 if(cw!==innerWidth||ch!==innerHeight||dpr!==devicePixelRatio)resize()
-const {x,y,z,ppm}=camera,px=.70710678*(x-y),py=.8660254*z-.35355339*(x+y)
+const {x,y,z,ppm,yaw}=camera
+selectCache(!!camera.orbiting&&!engine.reduced)
+if(angle!==yaw||!view){
+angle=yaw;view=basis(yaw);cacheFilm=null
+for(const o of fixed)project(o,view)
+for(const o of jets)project(o,view)
+}
+const {R,U}=view,px=R[0]*x+R[1]*y,py=U[0]*x+U[1]*y+U[2]*z
 const film=[px,py,ppm/cw,ppm/ch],time=engine.reduced?0:t
 stats.calls=stats.triangles=stats.instances=0
 if(!cacheFilm||(ppm<16)!==(lastScale<16)||abs(px-cacheFilm[0])+.5/film[2]>.496/cacheFilm[2]||
@@ -377,12 +403,15 @@ stats.streetMeshes=details.size
 full(ink,base,min(1.,.64+.16*base.ppm/ppm))
 stats.staticCalls=stats.calls;stats.staticTriangles=stats.triangles;stats.rebuilds++
 }
-motionFilm=shadowFilm(px,py,film,11.5,dynamicSun.w,3.4)
+if(engine.streetLife)engine.streetLife(film,time,ppm,view)
+for(const o of moving)project(o,view)
+let height=8.7
+for(const o of moving)if(o.top>height&&reaches(o,film,view))height=o.top
+motionFilm=shadowFilm(px,py,film,height+2.8,dynamicSun.w,.5*(height-2.8))
 visibleJets.length=0
 if(ppm>7)for(const o of nearJets){
 if(abs(o.x-px)<=.5/film[2]+o.rx&&abs(o.y-py)<=.5/film[3]+o.ry)visibleJets.push(o)
 }
-if(engine.streetLife)engine.streetLife(film,time,ppm)
 actors.ppm=ppm*ratio*aa
 redraw(actors,dynamicSun,moving,film,time,false,false)
 bindTarget(mix,null,false)
@@ -409,13 +438,15 @@ function(module,exports,use){
 const common=`
 precision highp float;
 precision highp sampler2D;
-const vec3 R=vec3(.70710678,-.70710678,0.);
-const vec3 U=vec3(-.35355339,-.35355339,.8660254);
-const vec3 V=vec3(.61237244,.61237244,.5);
+uniform vec3 R,U,V;
 const vec3 sun=vec3(.904,-.515,1.);
 const vec3 ink=vec3(23,47,73)/255.;
 vec2 project(vec3 p){ return vec2(dot(p,R),dot(p,U)); }
 vec2 solar(vec3 p){return project(p-p.z*sun);}
+vec2 pattern(vec3 p){
+return vec2(dot(p,vec3(1.,-1.,0.)*inversesqrt(2.)),
+dot(p,vec3(vec2(-.5*inversesqrt(2.)),U.z)));
+}
 vec2 uvAt(vec2 p,vec4 film){return (p-film.xy)*film.zw+.5;}
 `
 const attributes=`
@@ -444,7 +475,13 @@ void main(){
 vec3 p=position;
 float id=round(pigment.a*255.);
 vec3 color=pigment.rgb;
-if(id==5.){
+if(id==8.){
+float t=length(p.xy);
+vec2 tangent=project(vec3(normal.xy,4.-8.*t));
+vec2 width=p.z*vec2(-tangent.y,tangent.x)/max(.00001,length(tangent));
+p=vec3(p.xy,.026+4.*t*(1.-t))+R*width.x+U*width.y;
+}
+if(id==5.||id==8.){
 float phase=time*3.1+ax.w*1.6+ay.w;
 p.z*=1.+.058*sin(phase);
 float travel=length(p.xy)*9.-time*5.2+phase*.2;
@@ -454,7 +491,7 @@ float phase=fract(.94*time+ax.w+normal.z);
 p.xy=normal.xy+(p.xy-normal.xy)*(.67+.77*phase);
 }else if(id==7.){
 float t=fract(time*.81+normal.z+.23*ax.w+.11*ay.w);
-p.xy+=normal.xy*t;
+p.xy=R.xy*(p.x*1.41421356)+normal.xy*t;
 p.z+=4.*t*(1.-t)*1.12;
 }
 pos=point(p);
@@ -494,7 +531,7 @@ float k=slope<.1?.56:mix(.74,diffuse<.266?.44:diffuse<.51?.21:0.,smoothstep(.19,
 vec3 c=tint.rgb;
 float id=tint.a;
 if(id==1.){
-vec2 uv=project(pos);
+vec2 uv=pattern(pos);
 float u=uv.x-.52*uv.y;
 c=mix(c,vec3(.96,.99,.95),.23*pow(.5+.5*sin(5.4*u+.9*sin(u*2.)),2.));
 c+=max(0.,sin(4.7*u)-.91)*vec3(1.97,1.4,.97);
@@ -562,12 +599,13 @@ float z=1.;
 if(flags!=0||plate.a<.995)z=texture(terrain,tc).r;
 if(plate.a<.995){
 if(plate.a>.41&&plate.a<.51&&z<1.){
-float bank=sin(1.7*p.y+.54*p.x-.54*time);
-float swell=sin(6.4*p.y+bank*2.4+sin(1.7*p.x+.8*time));
-float wave=sin(16.*p.y-1.35*time+2.1*sin(2.64*p.x+bank));
+vec2 water=pattern(p.x*R+p.y*U+(.5-z)*3072.*V);
+float bank=sin(1.7*water.y+.54*water.x-.54*time);
+float swell=sin(6.4*water.y+bank*2.4+sin(1.7*water.x+.8*time));
+float wave=sin(16.*water.y-1.35*time+2.1*sin(2.64*water.x+bank));
 float crest=smoothstep(1.12,1.7,swell+wave)*smoothstep(5.,17.,ppm);
 rgb+=vec3(.032,.024,.018)*(bank+swell*.52)+vec3(.22,.16,.11)*crest;
-vec2 cell=p*vec2(1.12,2.35);
+vec2 cell=water*vec2(1.12,2.35);
 float seed=fract(dot(fract(floor(cell)*vec2(.317,.427)),vec2(19.17,43.63)));
 float flash=smoothstep(.89,1.,sin(2.6*time+seed*31.));
 if(flash>0. && ppm>11.){
@@ -587,7 +625,7 @@ rgb+=sky*(1.-plate.a);
 if((flags&2)!=0&&z<1.){
 vec2 dims=vec2(textureSize(terrain,0));
 float qy=(floor(tc.y*dims.y)+.5)/dims.y;
-float h=.8660254*((qy-.5)/cacheFilm.w+cacheFilm.y)+(.5-z)*1536.;
+float h=U.z*((qy-.5)/cacheFilm.w+cacheFilm.y)+(.5-z)*3072.*V.z;
 vec2 sc=uvAt(p-h*project(sun),lightFilm);
 float lit=texture(motionShadow,vec3(sc,.5+(40.-h-.024)/256.));
 if(any(greaterThan(abs(sc-.5),vec2(.499))))lit=1.;
@@ -625,7 +663,7 @@ function(module,exports,use){
 'use strict'
 const meshKit=use(5)
 const {sin,cos,max,min,abs,sqrt,PI}=Math
-const materials={glass:0x016bcddd,water:0x0232b3be,glow:0x03ffef9f,'#6bcddd':0x016bcddd,'#32b3be':0x0232b3be,'#cbfdff':0x04cbfdff,jet:0x05cbfdff,ripple:0x06d5ffff,pearl:0x07ffffff}
+const materials={glass:0x016bcddd,water:0x0232b3be,glow:0x03ffef9f,'#6bcddd':0x016bcddd,'#32b3be':0x0232b3be,'#cbfdff':0x04cbfdff,jet:0x05cbfdff,ripple:0x06d5ffff,pearl:0x07ffffff,arc:0x08cbfdff}
 function bake(build) {
 let data=new ArrayBuffer(2048*20),f=new Float32Array(data),b=new Uint8Array(data)
 let len=0,x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity
@@ -660,23 +698,36 @@ const mat=[c*u,c*v*m-s*l,c*v*l+s*m,x,s*u,s*v*m+c*l,s*v*l-c*m,y,-scale*v,scale*u*
 const X=x+mat[0]*mesh.x+mat[1]*mesh.y+mat[2]*mesh.z,Y=y+mat[4]*mesh.x+mat[5]*mesh.y+mat[6]*mesh.z,Z=z+mat[8]*mesh.x+mat[9]*mesh.y+mat[10]*mesh.z
 const ext=(i)=>abs(mat[i])*mesh.rx+abs(mat[i+1])*mesh.ry+abs(mat[i+2])*mesh.rz
 const A=ext(0),B=ext(4),C=ext(8)
-return {mesh,low,mat,top:Z+C,x:.70710678*(X-Y),y:.8660254*Z-.35355339*(X+Y),rx:.707107*(A+B),ry:.353554*(A+B)+.866026*C,
-sx:.70710678*(X-Y-1.419*Z),sy:-.35355339*(X+Y-.389*Z),sw:.707107*(A+B+1.419*C),sh:.353554*(A+B+.389*C)}
+return {mesh,low,mat,X,Y,Z,A,B,C,top:Z+C}
+}
+function project(o,{R,U,sx,sy}){
+const {X,Y,Z,A,B,C}=o
+o.x=R[0]*X+R[1]*Y
+o.y=U[0]*X+U[1]*Y+U[2]*Z
+o.rx=abs(R[0])*A+abs(R[1])*B
+const h=abs(U[0])*A+abs(U[1])*B
+o.ry=h+U[2]*C
+o.sx=o.x-sx*Z
+o.sy=o.y-sy*Z
+o.sw=o.rx+abs(sx)*C
+o.sh=h+abs(U[2]-sy)*C
+}
+function reaches(o,film,{sx,sy}){
+const l=(o.top+7)*.5,z=l-7
+const dx=film[0]-o.sx-z*sx,dy=film[1]-o.sy-z*sy
+const w=.5/film[2]+o.sw+.25,h=.5/film[3]+o.sh+.25
+return abs(dx)<=w+l*abs(sx)&&abs(dy)<=h+l*sy&&abs(dx*sy-dy*sx)<=w*sy+h*abs(sx)
 }
 function spray(m){
 const {tri,rod,ball}=m,T=PI*2
 for(let k=0;k<7;k++){
 const u=cos(k*T/7),v=sin(k*T/7)
-function ribbon(t,side){
-const dx=.707107*(u-v),dy=3.4641*(1-2*t)-.353553*(u+v)
-const r=side*(.055-.026*t)/Math.hypot(dx,dy)
-const a=-dy*r*.707107,b=-dx*r*.353553
-return [t*u+a+b,t*v-a+b,.026+4*t*(1-t)+.866025*dx*r]
-}
+const ribbon=(t,side)=>[t*u,t*v,side*(.055-.026*t)]
+const axis=[u,v,0]
 let left=ribbon(0,-1),right=ribbon(0,1)
 for(let i=1;i<=17;i++){
 const a=ribbon(i/17,-1),b=ribbon(i/17,1)
-m.quad(left,right,b,a,'jet')
+tri(left,right,b,'arc',axis);tri(left,b,a,'arc',axis)
 left=a;right=b
 }
 for(let j=0;j<14;j++){
@@ -694,7 +745,7 @@ tri(l,r,[0,0,-.036],'pearl',n)
 rod([0,0,0],[0,0,1.14],.107,'jet',8,.017)
 ball([0,0,1.2],.052,.052,.052,'jet',6)
 }
-module.exports={instance,bake,spray}
+module.exports={instance,bake,spray,project,reaches}
 },
 function(module,exports,use){
 'use strict'
@@ -750,6 +801,15 @@ return {tri,quad,box,lathe,rod,ball,pod,skin,cap,egg,torus,mix,add,sub,unit,mul,
 },
 function(module,exports,use){
 'use strict'
+function basis(yaw=Math.PI/4){
+const c=Math.cos(yaw),s=Math.sin(yaw),h=Math.sqrt(.75)
+const R=[s,-c,0],U=[-.5*c,-.5*s,h],V=[h*c,h*s,.5]
+return {R,U,V,sx:.904*R[0]-.515*R[1],sy:.904*U[0]-.515*U[1]+h}
+}
+module.exports={basis}
+},
+function(module,exports,use){
+'use strict'
 const {floor,min,max}=Math
 module.exports=function tiles(g){
 const vao=g.createVertexArray(),buffer=g.createBuffer()
@@ -765,22 +825,21 @@ const left=max(0,floor(x-rx)),right=min(w-1,floor(x+rx))
 const top=max(0,floor(y-ry)),bottom=min(h-1,floor(y+ry))
 for(let j=top;j<=bottom;j++)for(let i=left+j*w,last=right+j*w;i<=last;i++)mask[i]|=bit
 }
-return function draw(film,objects,jets,stats){
+return function draw(film,objects,jets,stats,{sx,sy}){
 w=Math.ceil(g.drawingBufferWidth/32);h=Math.ceil(g.drawingBufferHeight/32)
 if(!mask||mask.length<w*h){mask=new Uint8Array(w*h);rows=new Float32Array(w*h*4)}
 mask.fill(0)
 const [x,y,u,v]=film,s=w*u,t=h*v
 for(const o of objects){
 cover((o.x-x)*s+w*.5,(o.y-y)*t+h*.5,o.rx*s+.13,o.ry*t+.13,1)
-const height=min(o.top,30)
-for(let k=-4;k<height+1;k+=2){
-cover((o.sx+1.00338*k-x)*s+w*.5,(o.sy+.72849*k-y)*t+h*.5,
-(o.sw+1.12)*s+.12,(o.sh+.83)*t+.12,2)
+const height=o.top
+for(let k=-6;k<height+1;k+=2){
+cover((o.sx+sx*k-x)*s+w*.5,(o.sy+sy*k-y)*t+h*.5,
+(o.sw+Math.abs(sx)+.12)*s+.12,(o.sh+sy+.12)*t+.12,2)
 }
 }
 for(const o of jets){
 const a=(o.x-x)*s+w*.5,b=(o.y-y)*t+h*.5
-if(a< -3*s||a>w+3*s||b< -3*t||b>h+3*t)continue
 cover(a,b,(o.rx+.4)*s+.12,(o.ry+.5)*t+.12,1)
 }
 let n=0
@@ -839,7 +898,7 @@ const rng=randomFor(seed+'/watershed')
 const random=(lo=0,hi=1)=>mix(lo,hi,rng(1e6)/1e6)
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rng(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
 const water=-2.4, high=3.2, span=304+rng(101), extent=315
-const terrain=use(8)(randomFor(seed+'/land'),span,high)
+const terrain=use(9)(randomFor(seed+'/land'),span,high)
 const {yaw,toWorld,density,dominant}=terrain,regions=[],causeways=[]
 const atlas=randomFor(seed+'/atlas')
 const ordinal=/^\d{4}-\d{2}-\d{2}$/.test(seed)?Date.parse(seed)/86400000:NaN
@@ -1384,9 +1443,9 @@ return params?.get('seed') || dailyDate(params,now)
 }
 module.exports=function createCity(seed=localDate(),engine) {
 const city=plan(String(seed))
-if(engine)use(9)(city,engine)
-use(10)(city,engine)
-if(engine)use(15)(city,engine)
+if(engine)use(10)(city,engine)
+use(11)(city,engine)
+if(engine)use(16)(city,engine)
 return city
 }
 Object.assign(module.exports,{localDate,dailyDate,dailySeed})
@@ -1930,7 +1989,7 @@ const atan=Math.atan2
 },
 function(module,exports,use){
 'use strict'
-const kit=use(5),landmarks=use(11),culture=use(12),shops=use(13)
+const kit=use(5),landmarks=use(12),culture=use(13),shops=use(14)
 const {cos,sin,PI,min,max,round,floor,ceil}=Math
 const district={
 old:['row row row court court elbow inn terrace market maison','fff1ca ffb586 ffe0a6 fff4df f7ca8c a5dac9','cd573b e17a44 ad4936 416381 338b80','juliet shop bay loggia shutters'],
@@ -2207,23 +2266,22 @@ function draw(m,p,near){
 if(p.design.monument)return landmarks.draw(m,p,near)
 const {trim,cap,pane,parts,type,motif}=p.design
 const {quad,tri,skin,lathe,rod}=m
-const sx=.904*cos(p.yaw)-.515*sin(p.yaw),sy=-.904*sin(p.yaw)-.515*cos(p.yaw)
 function slab(x,y,z,w,d,h,c){
 const X=x+w/2,Y=y+d/2,Z=z+h
 x-=w/2;y-=d/2
 const A=[x,y,Z],B=[X,y,Z],C=[X,Y,Z],D=[x,Y,Z]
 quad(A,B,C,D,c)
-if(axis>0||sx>0)quad(B,C,[X,Y,z],[X,y,z],c)
-if(axis<0||sx<0)quad(D,A,[x,y,z],[x,Y,z],c)
-if(cross>0||sy>0)quad(C,D,[x,Y,z],[X,Y,z],c)
-if(cross<0||sy<0)quad(A,B,[X,y,z],[x,y,z],c)
+quad(B,C,[X,Y,z],[X,y,z],c)
+quad(D,A,[x,y,z],[x,Y,z],c)
+quad(C,D,[x,Y,z],[X,Y,z],c)
+quad(A,B,[X,y,z],[x,y,z],c)
 }
 const hoop=(x,y,r,z,h,c,N=12)=>lathe(x,y,[[r,z],[r,z+h]],c,N)
 const axis=cos(p.yaw)+sin(p.yaw),cross=cos(p.yaw)-sin(p.yaw)
-function wall(q,side){
+function wall(q,side,rear=false){
 const {x,y,w,d,f,g,z,h,nx,ny}=q
-if(q.shopSide===side&&near&&q.f===1)return
-const along=side===0,dir=along?Math.sign(cross):Math.sign(axis)
+if(!rear&&q.shopSide===side&&near&&q.f===1)return
+const along=side===0,dir=(rear?-1:1)*(Math.sign(along?cross:axis)||1)
 const L=along?w:d,B=along?d:w,n=along?nx:ny,step=L/n,H=h/f
 function pt(u,v,k){return along?[x+u,y+dir*(B/2+v),z+k]:[x+dir*(B/2+v),y+u,z+k]}
 function panel(u,k,a,b,c,v=.033){
@@ -2246,6 +2304,28 @@ if(gallery){
 panel(0,.22,L*.91,h-.45,g==='mullions'||g==='columns'?pane:petrol)
 for(let j=1;j<n;j++)panel(j*step-L/2,.18,g==='columns'?.52:.29,h-.36,cream,.08)
 }else for(let i=0;i<f;i++)panel(0,(i+.22)*H,L*.9,H*.53,g==='shop'?pane:petrol)
+return
+}
+if(rear){
+const band=g==='ribbon'||g==='louver'
+panel(0,.035,L-.12,.15,petrol)
+if(gallery){
+panel(0,.25,L-.28,h-.58,g==='columns'?night:pane)
+const bays=g==='mullions'?2*n:n
+for(let j=1;j<bays;j++)panel((j/bays-.5)*L,.22,g==='mullions'?.086:.21,h-.48,cream,.06)
+for(let j=1;j<f;j++)panel(0,j*H-.09,L-.18,.18,trim,.07)
+}else for(let i=0;i<f;i++){
+const t=i*H
+if(band)panel(0,t+H*.21,L-.21,H*.58,petrol)
+for(let j=0;j<n;j++){
+const u=(j+.5)*step-L*.5
+const w=band?step-.22:min(step*.59,1.5)
+if(!band)panel(u,t+.22*H,w,.55*H,night)
+panel(u,t+.25*H,w-.14,.48*H,pane,.054)
+if(!band)panel(u,t+.22*H-.073,w+.17,.091,cream,.073)
+}
+if(band)panel(0,t+H*.8,L-.12,.12,cream,.07)
+}
 return
 }
 relief(0,0,L,.22,.095,petrol)
@@ -2674,7 +2754,7 @@ if(type==='liner'){liner(q);continue}
 if(q.r){tower(q);continue}
 const {x,y,w,d,z,h,c}=q
 slab(x,y,z,w,d,h-.1,c)
-wall(q,0);wall(q,1);top(q)
+wall(q,0);wall(q,1);wall(q,0,true);wall(q,1,true);top(q)
 }
 if(p.design.counter)shops.draw(m,p.design.counter,near)
 }
@@ -3324,11 +3404,12 @@ m.rod([0,-.08,0],[0,.08,0],.115,iron,10)
 m.rod([0,.08,0],[0,.102,0],.077,gold,10)
 })
 const people=e.streetLife
-e.streetLife=(film,t,ppm)=>{
-people(film,t,ppm)
+e.streetLife=(film,t,ppm,view=use(6).basis())=>{
+const {R,U}=view
+people(film,t,ppm,view)
 const [x,y,u,v]=film
 for(const q of city.mills){
-if(abs((q.x-q.y)*.707107-x)>.5/u+q.R+2||abs(.866025*q.z-.353553*(q.x+q.y)-y)>.5/v+q.R+2)continue
+if(abs(q.x*R[0]+q.y*R[1]-x)>.5/u+q.R+2||abs(q.z*U[2]+q.x*U[0]+q.y*U[1]-y)>.5/v+q.R+2)continue
 e.draw(rotor,q.x,q.y,q.z,q.yaw,q.R,.57*t+q.phase+.11*sin(.74*t+q.phase))
 }
 }
@@ -3475,7 +3556,7 @@ box(X,1.47,.51,.76,.68,.085,gold)
 display(X,1.47,.595,2)
 }
 }
-const wardrobe=use(14)
+const wardrobe=use(15)
 function register(city,e){
 const fronts=city.frontages=[]
 for(const p of city.lots){
@@ -3483,9 +3564,8 @@ const b=p.design.counter
 if(!b)continue
 const theta=b.yaw+p.yaw,c=cos(p.yaw),s=sin(p.yaw)
 const x=p.x+b.x*c-b.y*s-1.25*sin(theta),y=p.y+b.x*s+b.y*c+1.25*cos(theta),z=p.z
-const u=.70710678*(x-y),v=.8660254*(z+1.21)-.35355339*(x+y)
 const guest=!!((p.seed>>>6)%4)
-fronts.push({id:p.id,x,y,z:z+1.21,yaw:theta,kind:b.kind,length:b.length,district:p.district,ppm:84,u,v,guest,seed:p.seed})
+fronts.push({id:p.id,x,y,z:z+1.21,yaw:theta,kind:b.kind,length:b.length,district:p.district,ppm:84,guest,seed:p.seed})
 }
 const blockers=city.lots.map(p=>({id:p.id,x:p.x,y:p.y,top:p.z+p.design.height,w:p.w*.5,d:p.d*.5,c:cos(p.yaw),s:sin(p.yaw)}))
 for(const p of city.sites||[])if(p.kind!=='bench'){
@@ -3544,11 +3624,12 @@ function connection(mesh,a,b){
 const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],d=Math.hypot(dx,dy)
 e.draw(mesh,...a,Math.atan2(dy,dx),Math.hypot(d,dz),-Math.atan2(dz,d))
 }
-e.streetLife=(film,t,ppm)=>{
+e.streetLife=(film,t,ppm,view=use(6).basis())=>{
+const {R,U}=view
 if(ppm<16)return
 const [px,py,fx,fy]=film,w=.5/fx+1.4,h=.5/fy+1.85
 for(const b of fronts){
-if(abs(b.u-px)>w||abs(b.v-py)>h)continue
+if(abs(b.x*R[0]+b.y*R[1]-px)>w||abs(b.x*U[0]+b.y*U[1]+b.z*U[2]-py)>h)continue
 const {x,y,z,yaw,guest,seed}=b,c=cos(yaw),s=sin(yaw),Z=z-1.21
 const pt=(u,v,d)=>[x+c*u-s*v,y+s*u+c*v,Z+d]
 const cycle=2*PI*t/(4.1+(seed%11)*.23)+seed%60
@@ -4121,10 +4202,11 @@ module.exports.stalls=stalls
 },
 function(module,exports,use){
 'use strict'
-const {perform,labels}=use(17)
-const gatherings=use(19)
-const wardrobe=use(14),craft=use(22),follow=use(23)
-const {sample,schedule,smooth,clamp,angle}=use(20)
+const {basis}=use(6)
+const {perform,labels}=use(18)
+const gatherings=use(20)
+const wardrobe=use(15),craft=use(23),follow=use(24)
+const {sample,schedule,smooth,clamp,angle}=use(21)
 const {sin,cos,PI,hypot,max,min,abs,atan2,sqrt,floor,round}=Math
 const sides=[-1,1],T=2*PI
 function repertory(engine){
@@ -4393,12 +4475,11 @@ crew.bird(loc.x,loc.y,7.41+sin(2*phase)+j*.85,atan2(4.6*cos(phase),-13*sin(phase
 }
 const events=gatherings(city,engine,get,crew,lines,seed,clear)
 const areas=routes.map(route=>{
-let l=Infinity,r=-Infinity,b=Infinity,h=-Infinity
-for(const p of route){
-const u=.707107*(p.x-p.y),v=.353553*(p.x+p.y)-.866025*p.z
-l=min(l,u);r=max(r,u);b=min(b,v);h=max(h,v)
+let l=Infinity,r=-Infinity,b=Infinity,h=-Infinity,lo=Infinity,hi=-Infinity
+for(const {x,y,z} of route){
+l=min(l,x);r=max(r,x);b=min(b,y);h=max(h,y);lo=min(lo,z);hi=max(hi,z)
 }
-return {u:(l+r)/2,v:(b+h)/2,w:(r-l)/2+2,h:(h-b)/2+2}
+return {x:(l+r)/2,y:(b+h)/2,z:(lo+hi)/2+1,w:(r-l)/2,d:(h-b)/2,h:(hi-lo)/2}
 })
 function clear(p){
 const z=p.z+.43
@@ -4477,40 +4558,46 @@ const cast=group.map(person=>({person,pet:false}))
 cast.splice(4,0,{person:group[0],pet:true})
 let index=0,who={},currentTime=0
 const choose=i=>{index=((i%cast.length)+cast.length)%cast.length}
-const track=typeof document!=='undefined'?follow(engine,city):null
+const track=typeof document!=='undefined'?follow(engine):null
 function update(dt,t){
 currentTime=t=engine.reduced?0:t
 const {person,pet}=cast[index],p=sample(person,t,person.pose)
 const d=person.dog?crew.canine(person,p,t):null
 who={name:pet?person.dogName:person.name,role:pet?'Spotted hound':person.role,stop:p.stop,
-x:pet?d.x:p.x,y:pet?d.y:p.y,z:pet?d.z-.39:p.z,index,action:labels[p.action]||null}
-if(track)track(who,dt)
-const {x,y,z,ppm}=camera
+x:pet?d.x:p.x,y:pet?d.y:p.y,z:pet?d.z+.54:p.z+.93,index,action:labels[p.action]||null}
+const orbiting=track&&track(who,dt)
+const {x,y,z,ppm,yaw=PI/4}=camera
 const w=canvas.clientWidth/(2*ppm),h=canvas.clientHeight/(2*ppm)
-const u=(x-y)*.707107,v=(x+y)*.353553-z*.866025
+const {R,U}=basis(yaw)
+const side=(a,b)=>R[0]*(a-x)+R[1]*(b-y)
+const down=(a,b,c)=>-(U[0]*(a-x)+U[1]*(b-y)+U[2]*(c-z))
 function visible(a,b,c,r,ry=r){
-return abs((a-b)*.707107-u)<w+r&&abs((a+b)*.353553-c*.866025-v)<h+ry
+return abs(side(a,b))<w+r&&abs(down(a,b,c))<h+ry
 }
 fleet(t,visible,ppm)
 const radius=ppm>=31?Infinity:ppm>15?Math.min(12,250/ppm):0
 function near(a,b,c){
-return abs((a-b)*.707107-u)<radius&&abs((a+b)*.353553-c*.866025-v)<radius*.74
+return abs(side(a,b))<radius&&abs(down(a,b,c))<radius*.74
 }
 events.draw(t,visible,ppm,near)
 for(let i=0;i<areas.length;i++){
 if(ppm<5&&i!==person.route)continue
 const area=areas[i]
-if(abs(area.u-u)>w+area.w||abs(area.v-v)>h+area.h)continue
+const rx=abs(R[0])*area.w+abs(R[1])*area.d+4.5
+const ry=abs(U[0])*area.w+abs(U[1])*area.d+U[2]*area.h+4.5
+if(!visible(area.x,area.y,area.z,rx,ry))continue
 const actors=company(i)
 for(let j=0;j<actors.length;j++){
 const a=actors[j],lead=a===person
 if(!lead&&ppm<5)continue
 const q=lead?p:sample(a,t,a.pose)
-if(!visible(q.x,q.y,q.z+.86,a.dog?1.65:.55,a.dog?1.52:1.15))continue
+const reach=q.action==='kite'?4.1:q.action?2.15:a.dog?1.65:0
+if(!lead&&!visible(q.x,q.y,q.z+.86,reach||.67,reach||1.18))continue
 const level=lead?(ppm>=15?2:1):ppm<16||!near(q.x,q.y,q.z)?0:ppm>74?2:1
 crew.actor(a,q,t,level,lead?d:a.dog?crew.canine(a,q,t):null)
 }
 }
+return orbiting
 }
 function moments(i=index){
 const {person,pet}=cast[i]
@@ -4529,7 +4616,7 @@ module.exports.dailyProfile=(day,slot)=>profile(rosterSeed(day),0,slot)
 },
 function(module,exports,use){
 'use strict'
-const objects=use(18),wardrobe=use(14)
+const objects=use(19),wardrobe=use(15)
 const {sin,cos,PI,sqrt,hypot,max,min}=Math
 const labels={
 violin:'Play a violin solo',toast:'Sip cocoa',bird:'Feed a river tern',flags:'Signal the ferry',
@@ -4832,8 +4919,8 @@ module.exports=belongings
 },
 function(module,exports,use){
 'use strict'
-const objects=use(18),{stalls}=use(15)
-const {smooth,angle}=use(20)
+const objects=use(19),{stalls}=use(16)
+const {smooth,angle}=use(21)
 const {sin,cos,PI,atan2,min,max,floor,hypot}=Math,T=2*PI
 const point=(b,x,y,z=0,a=0)=>{
 const c=cos(b.yaw),s=sin(b.yaw)
@@ -4963,7 +5050,7 @@ person(site,id+j,r*cos(a),r*sin(a),a+PI/2,j===1?'case':null,a*8,1,a*18/PI)
 }
 },period,id%19)
 }
-use(21)({city,lines,point,cue,event,person,item,seed})
+use(22)({city,lines,point,cue,event,person,item,seed})
 scenes.sort((a,b)=>b.score-a.score)
 return {scenes,draw(t,test,scale,nearby){
 visible=test;ppm=scale;time=t;near=nearby
@@ -4974,7 +5061,7 @@ for(const {b,r,fn,period,offset} of events)if(visible(b.x,b.y,b.z+.93,r+1.2,.6*r
 },
 function(module,exports,use){
 'use strict'
-const {choice}=use(17)
+const {choice}=use(18)
 const {sin,cos,hypot,atan2,min,max,round}=Math
 const clamp=t=>max(0,min(1,t)),smooth=t=>(t=clamp(t),t*t*(3-2*t))
 const mix=(a,b,t)=>a+(b-a)*t,angle=(a,b,t)=>a+atan2(sin(b-a),cos(b-a))*t
@@ -5065,7 +5152,7 @@ module.exports={sample,schedule,mix,smooth,clamp,angle}
 },
 function(module,exports,use){
 'use strict'
-const {smooth,angle}=use(20)
+const {smooth,angle}=use(21)
 const {sin,cos,PI,atan2,hypot,min}=Math
 module.exports=function dockside({city,lines,point,cue,event,person,item,seed}){
 const cranes=city.sites.filter(b=>b.kind==='crane')
@@ -5312,96 +5399,103 @@ m.box(-.016,-.042,.86,.032,.084,.223,blue)
 },
 function(module,exports,use){
 'use strict'
-const {hypot,min,max,exp}=Math
-module.exports=function follow(engine,city){
+const {PI,hypot,min,max,exp,abs}=Math
+const turn=2*PI,home=PI/4
+function wrap(a){
+a%=turn
+return a<0?a+turn:a
+}
+module.exports=function follow(engine){
 const {camera:c,canvas}=engine
 const keys=new Set(),points=new Map()
-let attached=true,initial=true,start,previous,pinch,zoom,returnTime=0
-const ppm=()=>max(16.5,min(27,canvas.clientWidth/70,canvas.clientHeight/43))
-const limit=s=>max(1.3,min(170,s)),maxPan=(city.size||1000)*.5
-const detach=()=>{attached=false;initial=false;zoom=c.ppm;returnTime=0}
-function recenter(){
-attached=true
+const normal=()=>max(16.5,min(27,canvas.clientWidth/70,canvas.clientHeight/43))
+c.orbiting=false
+c.yaw=home
+c.ppm=normal()
+let travel=0,reset=false,autoZoom=true
+function restore(){
 keys.clear()
-returnTime=engine.reduced?0:.75
+travel=0
+reset=autoZoom=true
 }
-canvas.addEventListener('dblclick',e=>{e.preventDefault();recenter()})
-canvas.style.cursor='grab'
-function pan(dx,dy){
-c.x=max(-maxPan,min(maxPan,c.x+(dx+2*dy)*Math.SQRT1_2/c.ppm))
-c.y=max(-maxPan,min(maxPan,c.y+(-dx+2*dy)*Math.SQRT1_2/c.ppm))
+function rotate(radians){
+if(!radians)return
+reset=false
+travel+=radians
 }
-function scale(x,y,k){
-const old=c.ppm
-c.ppm=zoom=limit(old*k)
-if(!attached)pan((x-canvas.clientWidth/2)*(c.ppm/old-1),(y-canvas.clientHeight/2)*(c.ppm/old-1))
+function zoom(factor){
+autoZoom=false
+c.ppm=max(1.3,min(170,c.ppm*factor))
 }
+canvas.addEventListener('dblclick',e=>{e.preventDefault();restore()})
 canvas.addEventListener('wheel',e=>{
 e.preventDefault()
-scale(e.clientX,e.clientY,exp(-max(-.53,min(.53,e.deltaY*(e.deltaMode?.03:.00142)))))
+zoom(exp(-max(-.53,min(.53,e.deltaY*(e.deltaMode===1?.03:e.deltaMode===2?.53:.00142)))))
 },{passive:false})
-function gesture(){
-const [a,b]=points.values()
-if(!b)return a
-return {x:(a.x+b.x)*.5,y:(a.y+b.y)*.5,r:hypot(a.x-b.x,a.y-b.y)||1}
-}
+canvas.style.cursor='grab'
 canvas.addEventListener('pointerdown',e=>{
 if(e.button!==0||points.size>=2)return
-canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing'
+canvas.setPointerCapture(e.pointerId)
+canvas.style.cursor='grabbing'
 points.set(e.pointerId,{x:e.clientX,y:e.clientY})
-start=previous=gesture();pinch=points.size>1
 })
 canvas.addEventListener('pointermove',e=>{
-if(!points.has(e.pointerId))return
-points.set(e.pointerId,{x:e.clientX,y:e.clientY})
-const g=gesture()
-const shift=hypot(g.x-start.x,g.y-start.y)
-if(attached&&shift>(pinch?12+.5*Math.abs(g.r-start.r):3))detach()
-if(g.r&&previous.r)scale(g.x,g.y,g.r/previous.r)
-if(!attached)pan(previous.x-g.x,previous.y-g.y)
-previous=g
+const p=points.get(e.pointerId)
+if(!p)return
+if(points.size===1){
+rotate((e.clientX-p.x)*turn/max(320,canvas.clientWidth))
+}else{
+const [a,b]=points.values(),q=p===a?b:a
+const before=hypot(p.x-q.x,p.y-q.y),after=hypot(e.clientX-q.x,e.clientY-q.y)
+if(before>2&&after>2)zoom(after/before)
+}
+p.x=e.clientX;p.y=e.clientY
 })
 function release(e){
-if(!points.delete(e.pointerId))return
-start=previous=gesture();pinch=false
+points.delete(e.pointerId)
 if(!points.size)canvas.style.cursor='grab'
 }
 for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,release)
+const direction=k=>k==='arrowleft'||k==='a'?-1:k==='arrowright'||k==='d'?1:0
 window.addEventListener('keydown',e=>{
 if(e.altKey||e.ctrlKey||e.metaKey)return
-if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
-e.preventDefault();detach()
-if(!keys.has(e.key))pan(12*((e.key==='ArrowRight')-(e.key==='ArrowLeft')),12*((e.key==='ArrowDown')-(e.key==='ArrowUp')))
-keys.add(e.key)
-}else if(['+','=','-'].includes(e.key))scale(canvas.clientWidth*.5,canvas.clientHeight*.5,e.key==='-'?.85:1/.85)
-else if(e.key==='Home'||e.key==='0'||e.code==='Numpad0'){
+const k=e.key.toLowerCase(),dir=direction(k)
+if(dir){
 e.preventDefault()
-if(!e.repeat)recenter()
+if(!keys.has(k)&&!e.repeat){keys.add(k);rotate(dir*PI/32)}
+}else if(k==='+'||k==='='||k==='-'){
+e.preventDefault()
+zoom(k==='-'?.85:1/.85)
+}else if(k==='home'||k==='0'||e.code==='Numpad0'){
+e.preventDefault()
+if(!e.repeat)restore()
 }
 })
-window.addEventListener('keyup',e=>keys.delete(e.key))
+window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()))
 window.addEventListener('blur',()=>{keys.clear();points.clear();canvas.style.cursor='grab'})
-zoom=ppm()
 return (who,dt)=>{
-const snap=initial||engine.reduced
-if(keys.size){
-const x=+keys.has('ArrowRight')-keys.has('ArrowLeft'),y=+keys.has('ArrowDown')-keys.has('ArrowUp')
-pan(x*dt*395,y*dt*395)
-}
-const rate=6.8-5.5*(returnTime/.75)**3
-returnTime=max(0,returnTime-dt)
-const f=snap?1:1-exp(-dt*rate)
-c.ppm+=f*(zoom-c.ppm)
-if(attached){
-const berth=city.berths[0],distance=berth?hypot(who.x-berth.x,who.y-berth.y):100
-const framing=min(1,max(0,(10-distance)/6))*min(1,max(0,(canvas.clientHeight/c.ppm-8)/9))
-const z=who.z+.93+1.93*framing
-for(const k of ['x','y','z']){
-const goal=k==='z'?z:who[k]
-c[k]=snap?goal:c[k]+(goal-c[k])*f
+c.x=who.x;c.y=who.y;c.z=who.z
+const dir=+(keys.has('arrowright')||keys.has('d'))-+(keys.has('arrowleft')||keys.has('a'))
+if(dir)rotate(dir*dt*1.94)
+const ease=engine.reduced?1:1-exp(-dt*(reset?11:23))
+if(reset)travel=wrap(home-c.yaw+PI)-PI
+if(travel){
+const delta=travel*ease
+c.yaw=wrap(c.yaw+delta)
+travel-=delta
+if(abs(travel)<1e-5){
+c.yaw=reset?home:wrap(c.yaw+travel)
+travel=0
 }
 }
-initial=false
+if(autoZoom){
+const target=normal()
+c.ppm+=(target-c.ppm)*(reset?ease:1)
+if(abs(c.ppm-target)<.0001)c.ppm=target
+}
+if(reset&&!travel&&(!autoZoom||c.ppm===normal()))reset=false
+c.orbiting=travel!==0
+return keys.size>0
 }
 }
 },
