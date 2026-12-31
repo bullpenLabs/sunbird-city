@@ -1,6 +1,41 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#8dd5e3"><link rel="icon" href="data:,"><title>Sunbird City</title>
-<style>*{box-sizing:border-box}html,body{margin:0;overflow:hidden;width:100%;height:100%;background:linear-gradient(#8dd5e3,#ecf6df);color:#172f49;font-family:system-ui,sans-serif}canvas{display:block;width:100%;height:100%;touch-action:none;outline:0}.studio-credit{display:flex;align-items:center;justify-content:center;min-height:36px;color:#c3c6d3;font:500 13px/1.3 system-ui,sans-serif;text-decoration:none}.studio-credit:hover,.studio-credit:focus-visible{color:white;text-decoration:underline;text-underline-offset:3px}.studio-credit{position:fixed;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);white-space:nowrap;background:#16334bed;color:#fff;border-radius:24px;padding:0 14px;box-shadow:0 1px 5px #1232}.studio-credit:hover{color:#fff0a8}.source{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:9px 14px;border-radius:24px;background:#16334bed;color:white;text-decoration:none;font:600 13px/18px system-ui,sans-serif}.source:hover,.source:focus-visible{text-decoration:underline}</style></head><body><a class="source" href="https://github.com/bullpenLabs/sunbird-city" target="_blank" rel="noopener noreferrer">GitHub</a><canvas aria-label="Sunbird City, an isometric city in the sky"></canvas>
+<style>*{box-sizing:border-box}html,body{margin:0;overflow:hidden;width:100%;height:100%;background:linear-gradient(#8dd5e3,#ecf6df);color:#172f49;font-family:system-ui,sans-serif}canvas{display:block;width:100%;height:100%;touch-action:none;outline:0}.studio-credit{display:flex;align-items:center;justify-content:center;min-height:36px;color:#c3c6d3;font:500 13px/1.3 system-ui,sans-serif;text-decoration:none}.studio-credit:hover,.studio-credit:focus-visible{color:white;text-decoration:underline;text-underline-offset:3px}.studio-credit{position:fixed;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);white-space:nowrap;background:#16334bed;color:#fff;border-radius:24px;padding:0 14px;box-shadow:0 1px 5px #1232}.studio-credit:hover{color:#fff0a8}.source{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:9px 14px;border-radius:24px;background:#16334bed;color:white;text-decoration:none;font:600 13px/18px system-ui,sans-serif}.source:hover,.source:focus-visible{text-decoration:underline}
+#hide-overlay{right:auto;left:max(12px,env(safe-area-inset-left));border:0;cursor:pointer;display:flex;align-items:center;gap:7px}
+#hide-overlay:hover{color:#fff0a8;text-decoration:none}
+.clear-view #hide-overlay,.clear-view .source,.clear-view .studio-credit{display:none}
+</style></head><body>
+<button id="hide-overlay" class="source" aria-keyshortcuts="H" title="Click or tap the city or press Esc to restore">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l18 18M9 5.5Q16 3 22 12l-3 4M5 8l-3 4q6 9 14 6M10 10a3 3 0 0 0 4 4"/></svg>Hide overlay</button>
+<a class="source" href="https://github.com/bullpenLabs/sunbird-city" target="_blank" rel="noopener noreferrer">GitHub</a><canvas aria-label="Sunbird City, an isometric city in the sky"></canvas>
 <a class="studio-credit" href="https://x.com/bullpenlabs" target="_blank" rel="noopener noreferrer">built by @bullpenlabs</a>
+<script>
+(()=>{
+const view=document.body.classList
+const city=document.querySelector('canvas')
+const hide=document.querySelector('#hide-overlay')
+const restore=()=>view.remove('clear-view')
+hide.addEventListener('click',()=>view.add('clear-view'))
+window.addEventListener('keydown',e=>{
+  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return
+  if(e.key==='Escape')restore()
+  if(e.key.toLowerCase()==='h')view.toggle('clear-view')
+})
+// Only a stationary single tap restores the links. Keep orbit and pinch unobstructed.
+let tap=null
+city.addEventListener('pointerdown',e=>{
+  tap=view.contains('clear-view')&&e.isPrimary&&e.button===0
+    ? {id:e.pointerId,x:e.clientX,y:e.clientY} : null
+})
+city.addEventListener('pointermove',e=>{
+  if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>6)tap=null
+})
+city.addEventListener('pointercancel',()=>{tap=null})
+city.addEventListener('pointerup',e=>{
+  if(tap?.id===e.pointerId)restore()
+  tap=null
+})
+})()
+</script>
 <script>(()=>{const modules=[function(module,exports,use){
 'use strict'
 use(1)(use(8),use(17),use(25))
